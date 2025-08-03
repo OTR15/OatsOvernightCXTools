@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Overnight Oats & Coffee Order Mapper</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 2rem; }
+    textarea { width: 100%; height: 200px; margin-bottom: 1rem; font-family: monospace; }
+    button { padding: 0.5rem 1rem; font-size: 1rem; border-radius: 0.25rem; margin: 0.25rem; }
+    .label { font-weight: bold; margin-bottom: 0.5rem; display: block; }
+    #buttons { margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Overnight Oats &amp; Coffee Order Mapper</h1>
+
+  <label class="label" for="input">Paste lines with or without quantities:</label>
+  <textarea id="input" placeholder="2×(1-2-3) Blueberry\nFlavor x 3\n5 Vanilla\nVanilla x2"></textarea>
+
+  <div id="buttons">
+    <button id="convertCode2Full">Convert Codes → Full</button>
+    <button id="convertFull2Code">Convert Full → Codes</button>
+    <button id="sortCode2Full">Sort Coded → Full (A→Z)</button>
+    <button id="sortFull2Code">Sort Full → Codes (Numeric)</button>
+    <button id="addFlavor">Add Flavor</button>
+    <button id="deleteFlavor">Delete Flavor</button>
+    <button id="printTicket">Print Ticket</button>
+  </div>
+
+  <label class="label" for="output">Output:</label>
+  <textarea id="output" readonly placeholder="Results appear here..."></textarea>
+
+  <script>
+    // --- STORAGE KEY ---
+    const STORAGE_KEY = 'oatsCoffeeMapper';
+
+    // --- DEFAULT MAPPINGS ---
+    const DEFAULT_CODE_TO_SHORTHAND = {
+      /* oats mappings */
+      '1-1-1':'Pumpkin','1-1-2':'Fruity','1-1-3':'Vanilla','1-1-4':'MATCHA',
+      '1-2-1':'OREO','1-2-2':'Coconut','1-2-3':'Blueberry','1-2-4':'NEW SHAKER BOTTLE GREEN','1-3-1':'Peppermint',
+      '2-1-1':'Peach','2-1-2':'Wht Choc Rspbry','2-1-3':'PEAR Crumble','2-1-4':'Rhubarb',
+      '2-2-1':'CHOC CHIP','2-2-2':'Chocolate','2-2-3':'Mint','2-2-4':'B FOSTER',
+      '2-3-1':'Cold Brew','2-3-3':'Lemon Loaf','2-3-4':'CARROT CAKE',
+      '3-1-1':'Mango','3-1-2':'Snicker','3-1-3':'Gingerbread','3-1-4':'PINA COLADA',
+      '3-2-1':'Cinnamon','3-2-2':'Glzd Blubry','3-2-3':'Maple','3-2-4':'Boston',
+      '3-3-3':'FRENCH TOAST',
+      '4-1-1':'Ckie Butter','4-1-2':'Choc Cvrd Banana','4-1-3':'PB&J','4-1-4':'CHOCOLATE CAKE',
+      '4-2-1':'Strawberry','4-2-2':'Mixed Berries','4-2-3':'Toffee','4-2-4':'Choc Satin Pie',
+      '5-1-1':'Tiramisu','5-1-2':'CARAMEL APPLE','5-1-3':'Orange','5-1-4':'CHERRYPIE',
+      '5-2-1':'Mocha Dream','5-2-2':'Sea Salt','5-2-3':'Smores','5-2-4':'Space Brownie','5-3-1':'EGGNOG',
+      '6-1-1':'SPICE LATTE','6-1-2':'Strwbry Banana','6-2-1':'Apple','6-2-2':'Banana','6-2-3':'Peanut Butter','6-2-4':'Birthday',
+      /* coffee mappings */
+      '1-3-3':'Choc Cherry COFFEE',
+      '3-3-4':'COFFEE Original',
+      '4-3-1':'Toasted Coconut Instant Protein Coffee - 10g',
+      '5-3-3':'Hazelnut Instant Protein Coffee - 10g',
+      '4-3-3':'Cookies & Cream Instant Protein Coffee - 10g',
+      '5-3-2':'COFFEE CREME Brulee',
+      '4-3-4':'Maple Donut Instant Protein Coffee - 10g',
+      '4-3-2':'COFFEE Cinnamon Dolce',
+      '2-3-2':'Vanilla Cream Instant Protein Coffee - 10g',
+      '3-3-2':'COFFEE Mocha Latte',
+      '6-3-2':'COFFEE Caramel',
+      /* coffee FIDs */
+      '5-3-4':'(COFFEE FID) Butter Pecan',
+      '3-3-1':'(COFFEE FID) COFFEE Pumpkin Spice',
+      /* extras */
+      '6-3-1':'COFFEE SCOOP',
+      '1-2-4':'NEW SHAKER BOTTLE GREEN'
+    };
+
+    const DEFAULT_SHORTHAND_TO_FULL = {
+      /* oats shorthand→full omitted for brevity */
+      /* coffee shorthand→full */
+      'Choc Cherry COFFEE':'Chocolate Cherry',
+      'COFFEE Original':'Original',
+      'Toasted Coconut Instant Protein Coffee - 10g':'Toasted Coconut',
+      'Hazelnut Instant Protein Coffee - 10g':'Hazelnut',
+      'Cookies & Cream Instant Protein Coffee - 10g':'Cookies and Cream',
+      'COFFEE CREME Brulee':'Creme Brulee',
+      'Maple Donut Instant Protein Coffee - 10g':'Maple Donut',
+      'COFFEE Cinnamon Dolce':'Cinnamon Dolce',
+      'Vanilla Cream Instant Protein Coffee - 10g':'Vanilla Cream',
+      'COFFEE Mocha Latte':'Mocha Latte',
+      'COFFEE Caramel':'Caramel',
+      '(COFFEE FID) Butter Pecan':'Butter Pecan (FID)',
+      '(COFFEE FID) COFFEE Pumpkin Spice':'Pumpkin Spice (FID)',
+      'COFFEE SCOOP':'Coffee Scoop',
+      'NEW SHAKER BOTTLE GREEN':'Shaker Bottle'
+    };
+
+    let CODE_TO_SHORTHAND = {}, SHORTHAND_TO_FULL = {};
+    let CODE_TO_FULL = {}, FULL_TO_CODE = {}, FULL_NAMES = [];
+
+    function loadStorage(){
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        if (saved) {
+          CODE_TO_SHORTHAND = { ...DEFAULT_CODE_TO_SHORTHAND, ...saved.code2sh };
+          SHORTHAND_TO_FULL = { ...DEFAULT_SHORTHAND_TO_FULL, ...saved.sh2full };
+        } else {
+          CODE_TO_SHORTHAND = { ...DEFAULT_CODE_TO_SHORTHAND };
+          SHORTHAND_TO_FULL = { ...DEFAULT_SHORTHAND_TO_FULL };
+        }
+      } catch {
+        CODE_TO_SHORTHAND = { ...DEFAULT_CODE_TO_SHORTHAND };
+        SHORTHAND_TO_FULL = { ...DEFAULT_SHORTHAND_TO_FULL };
+      }
+      rebuildMaps();
+    }
+
+    function saveStorage(){
+      const code2sh = {}, sh2full = {};
+      for (let k in CODE_TO_SHORTHAND) {
+        if (!DEFAULT_CODE_TO_SHORTHAND[k]) code2sh[k] = CODE_TO_SHORTHAND[k];
+      }
+      for (let k in SHORTHAND_TO_FULL) {
+        if (!DEFAULT_SHORTHAND_TO_FULL[k]) sh2full[k] = SHORTHAND_TO_FULL[k];
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ code2sh, sh2full }));
+    }
+
+    function rebuildMaps(){
+      CODE_TO_FULL = {}; FULL_TO_CODE = {}; FULL_NAMES = Object.values(SHORTHAND_TO_FULL);
+      Object.entries(CODE_TO_SHORTHAND).forEach(([c,sh])=>{
+        if (SHORTHAND_TO_FULL[sh]) CODE_TO_FULL[c] = SHORTHAND_TO_FULL[sh];
+      });
+      Object.entries(SHORTHAND_TO_FULL).forEach(([sh,full])=>{
+        const e = Object.entries(CODE_TO_SHORTHAND).find(([c,s]) => s === sh);
+        if (e) FULL_TO_CODE[full] = { code:e[0], shorthand:sh };
+      });
+    }
+
+    // normalization & fuzzy matching
+    function normalize(s){ return s.toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim(); }
+    function levenshtein(a,b){
+      const dp = Array(b.length+1).fill().map(()=>Array(a.length+1).fill(0));
+      for(let i=0;i<=a.length;i++) dp[0][i]=i;
+      for(let j=0;j<=b.length;j++) dp[j][0]=j;
+      for(let j=1;j<=b.length;j++) for(let i=1;i<=a.length;i++){
+        dp[j][i]=Math.min(dp[j-1][i]+1, dp[j][i-1]+1, dp[j-1][i-1]+(a[i-1]===b[j-1]?0:1));
+      }
+      return dp[b.length][a.length];
+    }
+    function resolveFullName(input){
+      const norm = normalize(input);
+      for(const f of FULL_NAMES) if(normalize(f)===norm) return f;
+      const ps = FULL_NAMES.filter(f=>normalize(f).includes(norm));
+      if(ps.length===1) return ps[0];
+      if(ps.length>1){
+        const ch = prompt(`Multiple for "${input}":\n`+ps.map((c,i)=>`${i+1}. ${c}`).join('\n')+`\nEnter #:`);
+        const idx = parseInt(ch,10)-1;
+        if(!isNaN(idx)&&idx>=0&&idx<ps.length) return ps[idx];
+      }
+      const ds = FULL_NAMES.map(f=>({name:f,dist:levenshtein(normalize(f),norm)}));
+      ds.sort((a,b)=>a.dist-b.dist);
+      if(ds[0].dist <= Math.floor(ds[0].name.length*0.4)){
+        if(confirm(`Did you mean "${ds[0].name}" for "${input}"?`)) return ds[0].name;
+      }
+      return input;
+    }
+    function preprocessName(n){ return n.replace(/^pb\s+/i,'Peanut Butter '); }
+
+    // parsing lines
+    const qtyFront = /^\s*(\d+)\s*[×x\- ]*\s*(.+)$/,
+          qtyEnd   = /^(.+?)\s*[×x\- ]*\s*(\d+)\s*$/,
+          codeContent = /\((\d+-\d+-\d+)\)\s*(.+)/;
+
+    function parseLine(line){
+      let qty=1, rest=line.trim(), m;
+      if((m=rest.match(qtyFront))&&isNaN(+m[2])){ qty=+m[1]; rest=m[2].trim(); }
+      else if((m=rest.match(qtyEnd))&&isNaN(+m[1])){ qty=+m[2]; rest=m[1].trim(); }
+      return { qty, rest };
+    }
+
+    // converters & sort
+    function convertCode2Full(txt){
+      return txt.split(/\r?\n/).map(line=>{
+        const {qty,rest}=parseLine(line), nm=preprocessName(rest), m=nm.match(codeContent);
+        if(m){ const full=CODE_TO_FULL[m[1]]||resolveFullName(m[2]); return `${qty} × ${full}`; }
+        return line;
+      }).join('\n');
+    }
+    function convertFull2Code(txt){
+      return txt.split(/\r?\n/).map(line=>{
+        const {qty,rest}=parseLine(line), fm=resolveFullName(preprocessName(rest)), e=FULL_TO_CODE[fm];
+        return e?`${qty} × (${e.code}) ${e.shorthand}`:line;
+      }).join('\n');
+    }
+    function sortCode2Full(txt){
+      return txt.split(/\r?\n/).map(line=>{
+        const {qty,rest}=parseLine(line), m=rest.match(codeContent);
+        return m?{qty,full:CODE_TO_FULL[m[1]]||resolveFullName(m[2])}:null;
+      }).filter(Boolean).sort((a,b)=>a.full.localeCompare(b.full)).map(i=>`${i.qty} × ${i.full}`).join('\n');
+    }
+    function sortFull2Code(txt){
+      return txt.split(/\r?\n/).map(line=>{
+        const {qty,rest}=parseLine(line), fm=resolveFullName(preprocessName(rest)), e=FULL_TO_CODE[fm];
+        return e?{qty,parts:e.code.split('-').map(n=>+n),entry:e}:null;
+      }).filter(Boolean)
+        .sort((a,b)=>a.parts.reduce((acc,v,i)=>acc||v-b.parts[i],0))
+        .map(i=>`${i.qty} × (${i.entry.code}) ${i.entry.shorthand}`)
+        .join('\n');
+    }
+
+    // --- PRINT TICKET ---
+    function printTicket(){
+      const raw = document.getElementById('input').value;
+      const useFull = confirm('OK → full names\nCancel → codes');
+      const lines = raw.split(/\r?\n/);
+
+      let totalOat=0, totalCoff=0, totalFID=0, totalScoops=0, totalBottles=0;
+      const items=[];
+
+      lines.forEach(ln=>{
+        const {qty,rest} = parseLine(ln);
+        const nm = preprocessName(rest), m = nm.match(codeContent);
+        let code,label;
+        if(m){
+          code = m[1];
+          const full = CODE_TO_FULL[code] || resolveFullName(m[2]);
+          const sh   = CODE_TO_SHORTHAND[code] || m[2].trim();
+          label = useFull ? full : sh;
+        } else {
+          const fm = resolveFullName(nm), e = FULL_TO_CODE[fm];
+          if(e){
+            code = e.code;
+            label = useFull ? fm : e.shorthand;
+          } else {
+            code = '';
+            label = rest;
+          }
+        }
+
+        // --- NEW categorization block ---
+        if (code) {
+          const sh = CODE_TO_SHORTHAND[code] || '';
+          if (sh.startsWith('(COFFEE FID)')) {
+            totalFID += qty;
+          } else if (sh.includes('Instant Protein Coffee') || sh.includes('COFFEE ')) {
+            totalCoff += qty;
+          } else if (sh === 'COFFEE SCOOP') {
+            totalScoops += qty;
+          } else if (sh === 'NEW SHAKER BOTTLE GREEN') {
+            totalBottles += qty;
+          } else {
+            totalOat += qty;
+          }
+        } else {
+          totalOat += qty;
+        }
+        // --- end categorization ---
+
+        items.push({qty,code,label});
+      });
+
+      // determine tier
+      let tier;
+      const packs = totalOat + totalCoff + totalFID + totalScoops;
+      if(totalBottles>=1){
+        if(totalBottles===1){
+          if(packs<=3) tier=1;
+          else if(packs<=13) tier=2;
+          else if(packs<=25) tier=3;
+          else if(packs<=34) tier=4;
+          else tier=5;
+        } else {
+          tier=5;
+        }
+      } else {
+        if(packs<=9) tier=1;
+        else if(packs<=17) tier=2;
+        else if(packs<=27) tier=3;
+        else if(packs<=33) tier=4;
+        else tier=5;
+      }
+
+      // extra info
+      const name = prompt('Customer name:') || '';
+      const sub  = prompt('Subscription or onetime?') || '';
+      const wh   = prompt('Warehouse (OH or AZ)?') || '';
+      const orderType = (totalOat>0 && totalCoff>0) ? 'Mixed' :
+                        (totalCoff>0 ? 'Coffee' : 'Oatmeal');
+
+      const out = [
+        'HOLD CUSTOM','',
+        `Box: Tier-${tier}`,'---'
+      ];
+      items.forEach(i=>{
+        const cp = i.code ? ` (${i.code})` : '';
+        out.push(`${i.qty} ×${cp} ${i.label}`);
+      });
+      out.push('---');
+      out.push(`${totalOat} Oatmeals`);
+      out.push(`${totalCoff} Coffees`);
+      out.push(`${totalFID} In Development Pouches`);
+      out.push(`${totalScoops} Coffee Scoops`);
+      out.push(`${totalBottles} Shaker Bottles`);
+      out.push('---');
+      out.push(`Order Type: ${orderType} - (${sub})`);
+      out.push('---');
+      out.push(name);
+      out.push('---');
+      out.push('FULFILLMENT: PTL');
+      out.push('---');
+      out.push('SHIPPING: USPS');
+      out.push('---');
+      out.push(`WAREHOUSE: Warehouse-${wh}`);
+
+      document.getElementById('output').value = out.join('\n');
+    }
+
+    // --- ADD / DELETE FLAVOR ---
+    document.getElementById('addFlavor').onclick = async () => {
+  // 1) Admin authentication
+  const adminKey = prompt('Admin key:');
+  if (!adminKey) return;
+
+  // 2) Collect the mapping info
+  const code     = prompt('Warehouse code (X-Y-Z):');
+  if (!code) return;
+
+  const fullOut  = prompt('Full flavor name:');
+  if (!fullOut) return;
+
+  const shorthand = prompt('Shorthand label:');
+  if (!shorthand) return;
+
+  // 3) Push to your admin API
+  try {
+    const resp = await fetch('https://your-admin-server.example.com/api/add-flavor', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ adminKey, code, shorthand, fullOut })
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+
+    // 4) Locally mirror the change so UI updates immediately
+    CODE_TO_SHORTHAND[code]     = shorthand;
+    SHORTHAND_TO_FULL[shorthand] = fullOut.trim();
+    rebuildMaps();
+    saveStorage();
+
+    alert(`Successfully added:\n${code} → ${shorthand} ↔ ${fullOut}`);
+  } catch (err) {
+    alert('Failed to add flavor: ' + err);
+  }
+};
+    document.getElementById('deleteFlavor').onclick = ()=>{
+      const toDel = prompt('Full name to delete:'); if(!toDel) return;
+      const full = toDel.trim();
+      const shE = Object.entries(SHORTHAND_TO_FULL).find(([,f])=>f===full);
+      if(!shE){ alert('Not found'); return; }
+      const sh = shE[0];
+      const cE = Object.entries(CODE_TO_SHORTHAND).find(([,s])=>s===sh);
+      if(cE) delete CODE_TO_SHORTHAND[cE[0]];
+      delete SHORTHAND_TO_FULL[sh];
+      rebuildMaps(); saveStorage();
+      alert(`Deleted: ${full}`);
+    };
+
+    // --- EVENT HOOKS ---
+    loadStorage();
+    document.getElementById('convertCode2Full').onclick = ()=>document.getElementById('output').value = convertCode2Full(document.getElementById('input').value);
+    document.getElementById('convertFull2Code').onclick = ()=>document.getElementById('output').value = convertFull2Code(document.getElementById('input').value);
+    document.getElementById('sortCode2Full').onclick = ()=>document.getElementById('output').value = sortCode2Full(document.getElementById('input').value);
+    document.getElementById('sortFull2Code').onclick = ()=>document.getElementById('output').value = sortFull2Code(document.getElementById('input').value);
+    document.getElementById('printTicket').onclick = printTicket;
+  </script>
+</body>
+</html>
